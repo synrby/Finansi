@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Учёт финансов — синхронизация через Google Sheets</title>
+<style>
+  :root { --bg:#12141a; --card:#1c1f29; --line:#2a2f40; --accent:#4f8cff; --green:#3ddc84; --red:#ff5c6c; --text:#e8eaf0; --muted:#8a90a3; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:'Segoe UI',Arial,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:20px; max-width:920px; margin:0 auto; }
+  h1 { font-size:1.5rem; margin-bottom:16px; }
+  h3 { margin-bottom:10px; font-size:1.05rem; }
+  .cards { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  .card { flex:1; min-width:150px; background:var(--card); border-radius:12px; padding:16px; }
+  .label { color:var(--muted); font-size:.85rem; margin-bottom:6px; }
+  .value { font-size:1.35rem; font-weight:700; }
+  .green { color:var(--green); } .red { color:var(--red); } .blue { color:#4fd8ff; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; }
+  .panel { background:var(--card); border-radius:12px; padding:16px; flex:1; min-width:280px; margin-bottom:16px; }
+  input, select, button { background:#262a38; color:var(--text); border:1px solid #333a4d; border-radius:8px; padding:10px; font-size:1rem; }
+  button { background:var(--accent); border:none; font-weight:600; cursor:pointer; }
+  button:hover { filter:brightness(1.12); }
+  button.wide { width:100%; margin-top:4px; }
+  button.ghost { background:#262a38; border:1px solid #333a4d; font-weight:400; }
+  button.icon { background:transparent; padding:4px 10px; }
+  button.del { color:var(--red); }
+  .line { display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+  .line > * { flex:1; min-width:120px; }
+  .line > button { flex:0 0 auto; min-width:0; }
+  .item { display:flex; justify-content:space-between; align-items:center; gap:8px; border-bottom:1px solid var(--line); padding:9px 2px; }
+  .meta { color:var(--muted); font-size:.85rem; }
+  .sum { font-weight:700; white-space:nowrap; }
+  .group { margin:10px 0 2px; color:var(--muted); font-size:.85rem; }
+  .msg { min-height:1.2em; font-size:.85rem; color:var(--red); margin-top:6px; }
+  .tag { display:inline-block; font-size:.75rem; border:1px solid var(--line); border-radius:6px; padding:1px 6px; margin-left:6px; color:var(--muted); }
+  .editing { outline:2px solid var(--accent); border-radius:8px; }
+  details { margin:2px 0; }
+  details summary { cursor:pointer; padding:4px 0; }
+  .subitem { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 0 5px 18px; border-bottom:1px solid var(--line); }
+  canvas { max-width:100%; display:block; margin:0 auto; }
+  .cloud-ok { color:var(--green); }
+</style>
+</head>
+<body>
+<h1>💰 Учёт финансов</h1>
+
+<div class="panel">
+  <h3>☁️ Синхронизация через Google Sheets</h3>
+  <div class="meta" style="margin-bottom:8px">Вставьте адрес веб-приложения Apps Script (заканчивается на /exec) — данные будут сохраняться в вашу Google-таблицу и загружаться с любого устройства. Инструкция по созданию — в чате.</div>
+  <div class="line">
+    <input id="cloudUrl" type="text" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+    <button id="saveCloudUrlBtn">Сохранить адрес</button>
+  </div>
+  <div class="line">
+    <button class="ghost" id="cloudUpBtn">Отправить в облако</button>
+    <button class="ghost" id="cloudDownBtn">Загрузить из облака</button>
+  </div>
+  <div class="msg" id="cloudMsg"></div>
+</div>
+
+<div class="cards" id="balCards"></div>
+
+<div class="cards">
+  <div class="card"><div class="label">Постоянные расходы (месяц)</div><div class="value red" id="fixedOut">0 ₽</div></div>
+  <div class="card"><div class="label">Переменные расходы (месяц)</div><div class="value red" id="varOut">0 ₽</div></div>
+</div>
+
+<div class="row">
+  <div class="panel">
+    <h3 id="formTitle">Новая операция</h3>
+    <div class="line">
+      <select id="type"><option value="out">Расход</option><option value="in">Доход</option></select>
+      <select id="account"></select>
+    </div>
+    <div class="line">
+      <input id="amount" type="text" inputmode="decimal" placeholder="Сумма, ₽" autocomplete="off">
+      <select id="kind"><option value="variable">Переменный</option><option value="fixed">Постоянный</option></select>
+    </div>
+    <div class="line">
+      <select id="category"></select>
+      <select id="subcat"></select>
+    </div>
+    <div class="line">
+      <input id="date" type="date">
+      <input id="note" type="text" placeholder="Комментарий (необязательно)" maxlength="100">
+    </div>
+    <button class="wide" id="addOpBtn">Добавить операцию</button>
+    <button class="wide ghost" id="cancelEditBtn" style="display:none">Отмена</button>
+    <div class="msg" id="opMsg"></div>
+    <div class="meta">В списке подкатегорий есть пункт «➕ Новая подкатегория…» — так можно создать подкатегорию прямо в форме. Поле «постоянный/переменный» активно только для расходов.</div>
+  </div>
+  <div class="panel">
+    <h3>Перевод между счетами</h3>
+    <div class="meta" style="margin-bottom:8px">Меняет только остатки на счетах: в доходы, расходы и диаграммы перевод не попадает.</div>
+    <div class="line">
+      <select id="trFrom"></select>
+      <select id="trTo"></select>
+    </div>
+    <div class="line">
+      <input id="trAmount" type="text" inputmode="decimal" placeholder="Сумма, ₽" autocomplete="off">
+      <input id="trDate" type="date">
+    </div>
+    <button class="wide" id="addTrBtn">Перевести</button>
+    <div class="msg" id="trMsg"></div>
+  </div>
+</div>
+
+<div class="panel">
+  <h3>Корректировка баланса</h3>
+  <div class="meta" style="margin-bottom:8px">Выберите счёт и введите фактический остаток — остаток на счёте станет ровно равен введённому числу (создаётся корректировка на разницу). В доходы, расходы и диаграммы корректировка не попадает.</div>
+  <div class="line">
+    <select id="adjAcc"></select>
+    <input id="adjAmount" type="text" inputmode="decimal" placeholder="Факт, ₽" autocomplete="off">
+  </div>
+  <div class="line">
+    <input id="adjDate" type="date">
+    <button id="addAdjBtn">Применить</button>
+  </div>
+  <div class="msg" id="adjMsg"></div>
+</div>
+
+<div class="panel">
+  <h3>Счета (кошельки)</h3>
+  <div class="meta" style="margin-bottom:8px">Можно добавлять любые счета, переименовывать и удалять их. При удалении счёта его операции перейдут на первый оставшийся счёт.</div>
+  <div class="line">
+    <input id="newAccName" type="text" placeholder="Название нового счёта" maxlength="40">
+    <button id="addAccBtn">Добавить счёт</button>
+  </div>
+  <div class="msg" id="accMsg"></div>
+  <div id="accList"></div>
+</div>
+
+<div class="panel">
+  <h3>Диаграмма доходов <span class="meta" id="chartInMonth"></span></h3>
+  <div class="line">
+    <select id="chartInMode">
+      <option value="cats">По категориям</option>
+      <option value="subs">По подкатегориям</option>
+    </select>
+  </div>
+  <div class="line">
+    <select id="chartInAcc"></select>
+  </div>
+  <canvas id="chartIn" width="240" height="240"></canvas>
+  <div id="legendIn" class="meta" style="margin-top:10px;line-height:1.6"></div>
+</div>
+
+<div class="panel">
+  <h3>Диаграмма расходов <span class="meta" id="chartMonth"></span></h3>
+  <div class="line">
+    <select id="chartMode">
+      <option value="cats">По категориям</option>
+      <option value="subs">По подкатегориям</option>
+      <option value="kind">Постоянные / переменные</option>
+    </select>
+  </div>
+  <div class="line">
+    <select id="chartAcc"></select>
+  </div>
+  <canvas id="chart" width="240" height="240"></canvas>
+  <div id="legend" class="meta" style="margin-top:10px;line-height:1.6"></div>
+</div>
+
+<div class="panel">
+  <h3>Категории и подкатегории</h3>
+  <div class="line">
+    <select id="newCatType"><option value="out">Для расходов</option><option value="in">Для доходов</option></select>
+    <input id="newCatName" type="text" placeholder="Название новой категории" maxlength="40">
+    <button id="addCatBtn">Добавить категорию</button>
+    <button class="ghost" id="resetCatsBtn">Вернуть стандартные</button>
+  </div>
+  <div class="msg" id="catMsg"></div>
+  <div id="catList"></div>
+</div>
+
+<div class="panel">
+  <h3>Операции</h3>
+  <div class="line">
+    <select id="fMonth"></select>
+    <select id="fCat"></select>
+    <select id="fAcc"></select>
+  </div>
+  <div id="ops"></div>
+</div>
+
+<div class="panel">
+  <h3>Резервная копия</h3>
+  <div class="line">
+    <button class="ghost" id="exportBtn">Сохранить данные в файл</button>
+    <button class="ghost" id="importBtn">Загрузить данные из файла</button>
+    <input id="importFile" type="file" accept=".json,application/json" style="display:none">
+  </div>
+  <div class="meta">Локальная копия на случай, если облако недоступно.</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var OTHER = "Прочее";
+  var ADD_NEW = "__add_new__";
+  var DEF = {
+    in:  ["Зарплата", "Фриланс", "Подарки", OTHER],
+    out: ["Еда", "Транспорт", "Жильё", "Развлечения", "Здоровье", OTHER]
+  };
+  var DEF_ACCS = [
+    { id: "cash", name: "Наличные" },
+    { id: "card", name: "Безналичные" }
+  ];
+  var KIND_NAME = { fixed: "пост.", variable: "перем." };
+  var COLORS = ["#4f8cff","#3ddc84","#ffb84f","#ff5c6c","#b06cff","#4fd8ff","#ff8fd0","#a3b18a","#f4e04d","#7bdcb5"];
+  var editingId = null;
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
+    });
+  }
+  function fmt(n) { return n.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " ₽"; }
+  function ym(d) { return String(d || "").slice(0, 7); }
+  function today() {
+    var d = new Date(), p = function (x) { return (x < 10 ? "0" : "") + x; };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+  }
+
+  function cleanCats(raw) {
+    var res = { in: [], out: [] };
+    ["in", "out"].forEach(function (t) {
+      var list = raw && Array.isArray(raw[t]) ? raw[t] : [];
+      list.forEach(function (c) {
+        if (typeof c !== "string") return;
+        c = c.trim();
+        if (c && res[t].indexOf(c) === -1) res[t].push(c);
+      });
+      if (!res[t].length) res[t] = DEF[t].slice();
+      if (res[t].indexOf(OTHER) === -1) res[t].push(OTHER);
+    });
+    return res;
+  }
+  function cleanSubs(raw) {
+    var res = { in: {}, out: {} };
+    ["in", "out"].forEach(function (t) {
+      var src = raw && raw[t] && typeof raw[t] === "object" ? raw[t] : {};
+      Object.keys(src).forEach(function (cat) {
+        if (!Array.isArray(src[cat])) return;
+        var list = [];
+        src[cat].forEach(function (s) {
+          if (typeof s !== "string") return;
+          s = s.trim();
+          if (s && list.indexOf(s) === -1) list.push(s);
+        });
+        if (list.length) res[t][cat] = list;
+      });
+    });
+    return res;
+  }
+  function cleanAccs(raw) {
+    var res = [];
+    if (Array.isArray(raw)) {
+      raw.forEach(function (a) {
+        if (!a || typeof a.name !== "string") return;
+        var name = a.name.trim();
+        if (!name) return;
+        var id = typeof a.id === "string" && a.id ? a.id : "acc_" + Date.now() + "_" + res.length;
+        if (res.some(function (x) { return x.id === id; })) return;
+        res.push({ id: id, name: name });
+      });
+    }
+    if (!res.length) res = DEF_ACCS.map(function (a) { return { id: a.id, name: a.name }; });
+    return res;
+  }
+  function cleanOps(raw) {
+    if (!Array.isArray(raw)) return [];
+    var res = [];
+    raw.forEach(function (o, i) {
+      if (!o) return;
+      var acc = (typeof o.account === "string" && o.account) ? o.account : "cash";
+      if (o.type === "transfer") {
+        var ta = Number(o.amount);
+        if (!isFinite(ta) || ta <= 0) return;
+        res.push({
+          id: Number(o.id) || Date.now() + i,
+          type: "transfer",
+          amount: ta,
+          account: acc,
+          to: (typeof o.to === "string" && o.to) ? o.to : "card",
+          note: typeof o.note === "string" ? o.note : "",
+          date: /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : today()
+        });
+        return;
+      }
+      if (o.type === "adjust") {
+        var aa = Number(o.amount);
+        if (!isFinite(aa) || aa === 0) return;
+        res.push({
+          id: Number(o.id) || Date.now() + i,
+          type: "adjust",
+          amount: aa,
+          account: acc,
+          note: typeof o.note === "string" ? o.note : "",
+          date: /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : today()
+        });
+        return;
+      }
+      if (o.type !== "in" && o.type !== "out") return;
+      var a = Number(o.amount);
+      if (!isFinite(a) || a <= 0) return;
+      res.push({
+        id: Number(o.id) || Date.now() + i,
+        type: o.type,
+        amount: a,
+        account: acc,
+        kind: o.kind === "fixed" ? "fixed" : "variable",
+        category: typeof o.category === "string" && o.category.trim() ? o.category.trim() : OTHER,
+        subcat: typeof o.subcat === "string" ? o.subcat.trim() : "",
+        note: typeof o.note === "string" ? o.note : "",
+        date: /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : today()
+      });
+    });
+    return res;
+  }
+  function read(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
+  }
+  function save() {
+    try {
+      localStorage.setItem("finops", JSON.stringify(ops));
+      localStorage.setItem("fincats", JSON.stringify(cats));
+      localStorage.setItem("finsubs", JSON.stringify(subs));
+      localStorage.setItem("finaccs", JSON.stringify(accs));
+    } catch (e) {
+      $("opMsg").textContent = "Браузер не дал сохранить данные. Сделайте резервную копию в файл.";
+    }
+    cloudPush(); /* автосохранение в облако после каждого изменения */
+  }
+
+  var ops = cleanOps(read("finops"));
+  var cats = cleanCats(read("fincats"));
+  var subs = cleanSubs(read("finsubs"));
+  var accs = cleanAccs(read("finaccs"));
+
+  function accName(id) {
+    var a = accs.filter(function (x) { return x.id === id; })[0];
+    return a ? a.name : "Счёт";
+  }
+  function accOptions(selected, first) {
+    return (first ? '<option value="">' + esc(first) + "</option>" : "") +
+      accs.map(function (a) {
+        return '<option value="' + esc(a.id) + '"' + (a.id === selected ? " selected" : "") + ">" + esc(a.name) + "</option>";
+      }).join("");
+  }
+
+  function parseAmount(rawStr, msgId) {
+    var raw = rawStr.replace(/\s/g, "").replace(",", ".");
+    var a = Math.round(parseFloat(raw) * 100) / 100;
+    if (!/^\d+(\.\d+)?$/.test(raw) || !(a > 0)) {
+      $(msgId).textContent = "Введите сумму числом больше нуля, например 1500 или 249,90.";
+      return null;
+    }
+    return a;
+  }
+  /* остаток счёта: операции + переводы + уже сделанные корректировки.
+     Новая корректировка считается от этой суммы, поэтому остаток всегда
+     становится ровно равен введённому факту — без накопления прошлых вводов */
+  function accountBalance(acc) {
+    var s = 0;
+    ops.forEach(function (o) {
+      if (o.type === "transfer") {
+        if (o.account === acc) s -= o.amount;
+        if (o.to === acc) s += o.amount;
+        return;
+      }
+      if (o.type === "adjust") {
+        if (o.account === acc) s += o.amount;
+        return;
+      }
+      var sign = o.type === "in" ? 1 : -1;
+      if (o.account === acc) s += sign * o.amount;
+    });
+    return s;
+  }
+
+  /* ---------- Google Sheets синхронизация ---------- */
+  function cloudUrl() {
+    return (localStorage.getItem("finsheeturl") || "").trim();
+  }
+  function cloudPush() {
+    var url = cloudUrl();
+    if (!url) return;
+    var payload = JSON.stringify({ ops: ops, cats: cats, subs: subs, accs: accs, saved: new Date().toISOString() });
+    fetch(url, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: payload
+    }).then(function () {
+      $("cloudMsg").textContent = "Сохранено в облако ✓";
+      $("cloudMsg").className = "msg cloud-ok";
+    }).catch(function () {
+      $("cloudMsg").textContent = "Облако недоступно — данные сохранены локально.";
+      $("cloudMsg").className = "msg";
+    });
+  }
+  function cloudPull() {
+    var url = cloudUrl();
+    if (!url) { $("cloudMsg").textContent = "Сначала укажите адрес веб-приложения."; return; }
+    $("cloudMsg").textContent = "Загружаю из облака…";
+    fetch(url + (url.indexOf("?") === -1 ? "?" : "&") + "action=get")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !Array.isArray(d.ops)) throw new Error("bad");
+        ops = cleanOps(d.ops);
+        cats = cleanCats(d.cats);
+        subs = cleanSubs(d.subs);
+        accs = cleanAccs(d.accs);
+        localStorage.setItem("finops", JSON.stringify(ops));
+        localStorage.setItem("fincats", JSON.stringify(cats));
+        localStorage.setItem("finsubs", JSON.stringify(subs));
+        localStorage.setItem("finaccs", JSON.stringify(accs));
+        exitEditMode();
+        render();
+        $("cloudMsg").textContent = "Загружено из облака ✓";
+        $("cloudMsg").className = "msg cloud-ok";
+      })
+      .catch(function () {
+        $("cloudMsg").textContent = "Не удалось загрузить из облака. Проверьте адрес и публикацию скрипта.";
+        $("cloudMsg").className = "msg";
+      });
+  }
+  function saveCloudUrl() {
+    var u = $("cloudUrl").value.trim();
+    if (u && u.indexOf("https://script.google.com/") !== 0) {
+      $("cloudMsg").textContent = "Адрес должен начинаться с https://script.google.com/";
+      return;
+    }
+    localStorage.setItem("finsheeturl", u);
+    $("cloudMsg").textContent = u ? "Адрес сохранён ✓" : "Адрес удалён — синхронизация выключена.";
+    $("cloudMsg").className = "msg cloud-ok";
+  }
+
+  function addOp() {
+    var a = parseAmount($("amount").value, "opMsg");
+    if (a === null) { $("amount").focus(); return; }
+    var data = {
+      type: $("type").value,
+      account: $("account").value,
+      kind: $("type").value === "out" ? $("kind").value : "variable",
+      amount: a,
+      category: $("category").value || OTHER,
+      subcat: $("subcat").value === ADD_NEW ? "" : ($("subcat").value || ""),
+      note: $("note").value.trim(),
+      date: $("date").value || today()
+    };
+    if (editingId !== null) {
+      ops = ops.map(function (o) { if (o.id === editingId) { for (var k in data) o[k] = data[k]; } return o; });
+      exitEditMode();
+    } else {
+      data.id = Date.now();
+      ops.push(data);
+    }
+    $("amount").value = "";
+    $("note").value = "";
+    $("opMsg").textContent = "";
+    save();
+    render();
+    $("amount").focus();
+  }
+  function addTransfer() {
+    var from = $("trFrom").value, to = $("trTo").value;
+    if (from === to) { $("trMsg").textContent = "Счёт списания и счёт зачисления должны различаться."; return; }
+    var a = parseAmount($("trAmount").value, "trMsg");
+    if (a === null) { $("trAmount").focus(); return; }
+    ops.push({
+      id: Date.now(),
+      type: "transfer",
+      amount: a,
+      account: from,
+      to: to,
+      note: "",
+      date: $("trDate").value || today()
+    });
+    $("trAmount").value = "";
+    $("trMsg").textContent = "";
+    save();
+    render();
+  }
+  function addAdjust() {
+    var acc = $("adjAcc").value;
+    if (!acc) { $("adjMsg").textContent = "Выберите счёт."; return; }
+    var raw = $("adjAmount").value.replace(/\s/g, "").replace(",", ".");
+    if (!/^\d+(\.\d+)?$/.test(raw)) {
+      $("adjMsg").textContent = "Введите сумму числом, например 1500 или 249,90.";
+      return;
+    }
+    var target = Math.round(parseFloat(raw) * 100) / 100;
+    var current = accountBalance(acc);
+    var delta = Math.round((target - current) * 100) / 100;
+    if (delta === 0) {
+      $("adjMsg").textContent = "Остаток уже совпадает с введённым.";
+      $("adjAmount").value = "";
+      return;
+    }
+    ops.push({
+      id: Date.now(),
+      type: "adjust",
+      amount: delta,
+      account: acc,
+      note: "Факт: " + fmt(target) + " (было: " + fmt(current) + ")",
+      date: $("adjDate").value || today()
+    });
+    $("adjAmount").value = "";
+    $("adjMsg").textContent = "";
+    save();
+    render();
+  }
+  function addAcc() {
+    var name = $("newAccName").value.trim();
+    if (!name) { $("accMsg").textContent = "Введите название счёта."; return; }
+    if (accs.some(function (a) { return a.name === name; })) { $("accMsg").textContent = "Счёт с таким названием уже есть."; return; }
+    accs.push({ id: "acc_" + Date.now(), name: name });
+    $("newAccName").value = "";
+    $("accMsg").textContent = "";
+    save();
+    render();
+  }
+  function renameAcc(id) {
+    var a = accs.filter(function (x) { return x.id === id; })[0];
+    if (!a) return;
+    var input = prompt("Новое название счёта:", a.name);
+    if (input === null) return;
+    var newName = input.trim();
+    if (!newName || newName === a.name) return;
+    if (accs.some(function (x) { return x.name === newName; })) { $("accMsg").textContent = "Счёт с таким названием уже есть."; return; }
+    a.name = newName;
+    $("accMsg").textContent = "";
+    save();
+    render();
+  }
+  function delAcc(id) {
+    if (accs.length <= 1) { $("accMsg").textContent = "Нельзя удалить последний счёт."; return; }
+    var used = ops.filter(function (o) { return o.account === id || o.to === id; }).length;
+    var q = "Удалить счёт «" + accName(id) + "»?" + (used ? " Операций с ним: " + used + ". Они перейдут на счёт «" + accs.filter(function (a) { return a.id !== id; })[0].name + "»." : "");
+    if (!confirm(q)) return;
+    var fallback = accs.filter(function (a) { return a.id !== id; })[0].id;
+    ops.forEach(function (o) {
+      if (o.account === id) o.account = fallback;
+      if (o.to === id) o.to = fallback;
+    });
+    accs = accs.filter(function (a) { return a.id !== id; });
+    $("accMsg").textContent = "";
+    save();
+    render();
+  }
+  function delOp(id) {
+    if (editingId === id) exitEditMode();
+    ops = ops.filter(function (o) { return o.id !== id; });
+    save();
+    render();
+  }
+
+  function startEdit(id) {
+    var o = ops.filter(function (x) { return x.id === id; })[0];
+    if (!o || o.type === "transfer" || o.type === "adjust") return;
+    editingId = id;
+    $("type").value = o.type;
+    $("account").value = o.account;
+    $("kind").value = o.kind;
+    $("amount").value = String(o.amount).replace(".", ",");
+    $("date").value = o.date;
+    $("note").value = o.note;
+    render();
+    $("category").value = o.category;
+    fillSubs(o.subcat);
+    $("formTitle").textContent = "Редактирование операции";
+    $("addOpBtn").textContent = "Сохранить изменения";
+    $("cancelEditBtn").style.display = "block";
+  }
+  function exitEditMode() {
+    editingId = null;
+    $("formTitle").textContent = "Новая операция";
+    $("addOpBtn").textContent = "Добавить операцию";
+    $("cancelEditBtn").style.display = "none";
+  }
+
+  function addCatName(t, name) {
+    var pos = cats[t].indexOf(OTHER);
+    if (pos === -1) cats[t].push(name); else cats[t].splice(pos, 0, name);
+  }
+  function addCat() {
+    var name = $("newCatName").value.trim(), t = $("newCatType").value;
+    if (!name) { $("catMsg").textContent = "Введите название категории."; return; }
+    if (cats[t].indexOf(name) !== -1) { $("catMsg").textContent = "Такая категория уже есть."; return; }
+    addCatName(t, name);
+    $("newCatName").value = "";
+    $("catMsg").textContent = "";
+    save();
+    render();
+  }
+  function renameCat(t, i) {
+    var oldName = cats[t][i];
+    var input = prompt("Новое название категории:", oldName);
+    if (input === null) return;
+    var newName = input.trim();
+    if (!newName || newName === oldName) return;
+    if (cats[t].indexOf(newName) !== -1) { $("catMsg").textContent = "Такая категория уже есть."; return; }
+    cats[t][i] = newName;
+    if (subs[t][oldName]) { subs[t][newName] = subs[t][oldName]; delete subs[t][oldName]; }
+    ops.forEach(function (o) { if (o.type === t && o.category === oldName) o.category = newName; });
+    $("catMsg").textContent = "";
+    save();
+    render();
+  }
+  function delCat(t, i) {
+    var name = cats[t][i];
+    var used = ops.filter(function (o) { return o.type === t && o.category === name; }).length;
+    var q = "Удалить категорию «" + name + "»?" + (used ? " Операций в ней: " + used + ". Они перейдут в «Прочее»." : "");
+    if (!confirm(q)) return;
+    cats[t].splice(i, 1);
+    delete subs[t][name];
+    ops.forEach(function (o) { if (o.type === t && o.category === name) { o.category = OTHER; o.subcat = ""; } });
+    $("catMsg").textContent = "";
+    save();
+    render();
+  }
+  function resetCats() {
+    if (!confirm("Вернуть стандартные категории? Подкатегории и операции с исчезнувшими категориями перейдут в «Прочее».")) return;
+    cats = { in: DEF.in.slice(), out: DEF.out.slice() };
+    subs = { in: {}, out: {} };
+    ops.forEach(function (o) { if ((o.type === "in" || o.type === "out") && cats[o.type].indexOf(o.category) === -1) { o.category = OTHER; o.subcat = ""; } });
+    $("catMsg").textContent = "";
+    save();
+    render();
+  }
+
+  function subKey(t, cat) {
+    return "sk_" + btoa(unescape(encodeURIComponent(t + "|" + cat))).replace(/[^a-zA-Z0-9]/g, "");
+  }
+  function addSub(t, cat) {
+    var input = document.getElementById(subKey(t, cat));
+    if (!input) return;
+    var name = input.value.trim();
+    if (!name) { $("catMsg").textContent = "Введите название подкатегории."; return; }
+    if (!subs[t][cat]) subs[t][cat] = [];
+    if (subs[t][cat].indexOf(name) !== -1) { $("catMsg").textContent = "Такая подкатегория уже есть."; return; }
+    subs[t][cat].push(name);
+    $("catMsg").textContent = "";
+    save();
+    render();
+  }
+  function renameSub(t, cat, i) {
+    var oldName = subs[t][cat][i];
+    var input = prompt("Новое название подкатегории:", oldName);
+    if (input === null) return;
+    var newName = input.trim();
+    if (!newName || newName === oldName) return;
+    if (subs[t][cat].indexOf(newName) !== -1) { $("catMsg").textContent = "Такая подкатегория уже есть."; return; }
+    subs[t][cat][i] = newName;
+    ops.forEach(function (o) { if (o.type === t && o.category === cat && o.subcat === oldName) o.subcat = newName; });
+    $("catMsg").textContent = "";
+    save();
+    render();
+  }
+  function delSub(t, cat, i) {
+    var name = subs[t][cat][i];
+    if (!confirm("Удалить подкатегорию «" + name + "»? Операции с ней сохранятся, но останутся без подкатегории.")) return;
+    subs[t][cat].splice(i, 1);
+    if (!subs[t][cat].length) delete subs[t][cat];
+    ops.forEach(function (o) { if (o.type === t && o.category === cat && o.subcat === name) o.subcat = ""; });
+    $("catMsg").textContent = "";
+    save();
+    render();
+  }
+  /* создание подкатегории прямо из формы операции */
+  function addSubFromForm() {
+    var t = $("type").value, cat = $("category").value || OTHER;
+    var name = prompt("Новая подкатегория для «" + cat + "»:");
+    if (name === null) return;
+    name = name.trim();
+    if (!name) return;
+    if (!subs[t][cat]) subs[t][cat] = [];
+    if (subs[t][cat].indexOf(name) !== -1) {
+      $("opMsg").textContent = "Такая подкатегория уже есть — выбрал её.";
+      fillSubs(name);
+      return;
+    }
+    subs[t][cat].push(name);
+    $("opMsg").textContent = "";
+    save();
+    render();
+    $("category").value = cat;
+    fillSubs(name);
+  }
+
+  function exportData() {
+    var blob = new Blob([JSON.stringify({ ops: ops, cats: cats, subs: subs, accs: accs }, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "finansy-" + today() + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+  function importData(e) {
+    var f = e.target.files[0];
+    if (!f) return;
+    var r = new FileReader();
+    r.onload = function () {
+      var d = null;
+      try { d = JSON.parse(r.result); } catch (err) { d = null; }
+      if (!d || !Array.isArray(d.ops)) { alert("Не удалось прочитать файл: это не резервная копия приложения."); return; }
+      if (!confirm("Заменить текущие данные данными из файла?")) return;
+      ops = cleanOps(d.ops);
+      cats = cleanCats(d.cats);
+      subs = cleanSubs(d.subs);
+      accs = cleanAccs(d.accs);
+      exitEditMode();
+      save();
+      render();
+    };
+    r.readAsText(f);
+    e.target.value = "";
+  }
+
+  function options(list, selected, first) {
+    return (first ? '<option value="">' + first + "</option>" : "") + list.map(function (c) {
+      return '<option value="' + esc(c) + '"' + (c === selected ? " selected" : "") + ">" + esc(c) + "</option>";
+    }).join("");
+  }
+  function fillSubs(selected) {
+    var t = $("type").value;
+    var cat = $("category").value || OTHER;
+    var list = (cats[t].indexOf(cat) !== -1 && subs[t][cat]) || [];
+    $("subcat").innerHTML = options(list, selected || "", "Без подкатегории") +
+      '<option value="' + ADD_NEW + '">➕ Новая подкатегория…</option>';
+  }
+  function drawPie(canvasId, legendId, monthId, base, by, total, accLabel) {
+    var ent = Object.keys(by).map(function (k) { return [k, by[k]]; })
+      .sort(function (a, b) { return b[1] - a[1]; });
+    var cv = $(canvasId), ctx = cv.getContext("2d"), ang = -Math.PI / 2;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    $(monthId).textContent = "за " + base + " · " + accLabel;
+    ent.forEach(function (e, i) {
+      var s = e[1] / total * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(120, 120);
+      ctx.arc(120, 120, 110, ang, ang + s);
+      ctx.closePath();
+      ctx.fillStyle = COLORS[i % COLORS.length];
+      ctx.fill();
+      ang += s;
+    });
+    $(legendId).innerHTML = ent.length ? ent.map(function (e, i) {
+      return '<span style="color:' + COLORS[i % COLORS.length] + '">■</span> ' + esc(e[0]) + ": " +
+        fmt(e[1]) + " (" + Math.round(e[1] / total * 100) + "%)";
+    }).join("<br>") : "Нет данных за этот месяц";
+  }
+
+  function render() {
+    var curMonth = ym(today());
+
+    $("kind").disabled = $("type").value !== "out";
+    var prevCat = $("category").value;
+    $("account").innerHTML = accOptions($("account").value);
+    $("trFrom").innerHTML = accOptions($("trFrom").value);
+    $("trTo").innerHTML = accOptions($("trTo").value);
+    $("adjAcc").innerHTML = accOptions($("adjAcc").value);
+    $("chartAcc").innerHTML = accOptions($("chartAcc").value, "Все счёта");
+    $("chartInAcc").innerHTML = accOptions($("chartInAcc").value, "Все счёта");
+    $("fAcc").innerHTML = accOptions($("fAcc").value, "Все счёта");
+    $("category").innerHTML = options(cats[$("type").value], prevCat, "");
+    if ($("category").selectedIndex === -1) $("category").selectedIndex = 0;
+    fillSubs(editingId === null ? $("subcat").value : "");
+
+    var months = [], all = [];
+    ops.forEach(function (o) { var m = ym(o.date); if (months.indexOf(m) === -1) months.push(m); });
+    months.sort().reverse();
+    cats.out.concat(cats.in).forEach(function (c) { if (all.indexOf(c) === -1) all.push(c); });
+    $("fMonth").innerHTML = options(months, $("fMonth").value, "Все месяцы");
+    $("fCat").innerHTML = options(all, $("fCat").value, "Все категории");
+
+    /* балансы по всем счетам: переводы и корректировки двигают деньги,
+       но не доходы, не расходы и не диаграммы */
+    var balances = {};
+    accs.forEach(function (a) { balances[a.id] = 0; });
+    var net = 0, fixed = 0, variable = 0;
+    ops.forEach(function (o) {
+      if (o.type === "transfer") {
+        if (balances[o.account] !== undefined) balances[o.account] -= o.amount;
+        if (balances[o.to] !== undefined) balances[o.to] += o.amount;
+        return;
+      }
+      if (o.type === "adjust") {
+        if (balances[o.account] !== undefined) balances[o.account] += o.amount;
+        return;
+      }
+      var sign = o.type === "in" ? 1 : -1;
+      if (balances[o.account] !== undefined) balances[o.account] += sign * o.amount;
+      if (ym(o.date) === curMonth) {
+        net += sign * o.amount;
+        if (o.type === "out") { if (o.kind === "fixed") fixed += o.amount; else variable += o.amount; }
+      }
+    });
+
+    /* карточки балансов + общий итог */
+    var total = 0;
+    var cardsHtml = accs.map(function (a) {
+      total += balances[a.id] || 0;
+      return '<div class="card"><div class="label">' + esc(a.name) + '</div><div class="value blue">' + fmt(balances[a.id] || 0) + "</div></div>";
+    }).join("");
+    $("balCards").innerHTML = cardsHtml +
+      '<div class="card"><div class="label">Общий баланс</div><div class="value ' + (total >= 0 ? "green" : "red") + '">' + fmt(total) + "</div></div>" +
+      '<div class="card"><div class="label">Итог за текущий месяц</div><div class="value ' + (net >= 0 ? "green" : "red") + '">' + fmt(net) + "</div></div>";
+    $("fixedOut").textContent = fmt(fixed);
+    $("varOut").textContent = fmt(variable);
+
+    /* список счетов с кнопками переименовать/удалить */
+    $("accList").innerHTML = accs.map(function (a) {
+      return '<div class="item"><div><div>' + esc(a.name) + "</div>" +
+        '<div class="meta">' + fmt(balances[a.id] || 0) + "</div></div>" +
+        '<div style="display:flex;gap:6px">' +
+        '<button class="icon" data-accact="ren" data-acc="' + esc(a.id) + '" title="Переименовать счёт">✎</button>' +
+        '<button class="icon del" data-accact="del" data-acc="' + esc(a.id) + '" title="Удалить счёт">✕</button>' +
+        "</div></div>";
+    }).join("");
+
+    $("catList").innerHTML = ["out", "in"].map(function (t) {
+      return '<div class="group">' + (t === "in" ? "Доходы" : "Расходы") + "</div>" +
+        cats[t].map(function (c, i) {
+          var list = subs[t][c] || [];
+          var key = subKey(t, c);
+          return '<details><summary>' + esc(c) + (list.length ? ' <span class="meta">(' + list.length + ' подтр.)</span>' : "") + " " +
+            (c === OTHER ? "" :
+              '<button class="icon" data-act="ren" data-t="' + t + '" data-i="' + i + '" title="Переименовать категорию">✎</button>' +
+              '<button class="icon del" data-act="del" data-t="' + t + '" data-i="' + i + '" title="Удалить категорию">✕</button>') +
+            "</summary>" +
+            list.map(function (s, si) {
+              return '<div class="subitem"><span>' + esc(s) + "</span><span>" +
+                '<button class="icon" data-act="subren" data-t="' + t + '" data-cat="' + esc(c) + '" data-i="' + si + '" title="Переименовать подкатегорию">✎</button>' +
+                '<button class="icon del" data-act="subdel" data-t="' + t + '" data-cat="' + esc(c) + '" data-i="' + si + '" title="Удалить подкатегорию">✕</button>' +
+                "</span></div>";
+            }).join("") +
+            '<div class="line" style="margin-top:6px"><input id="' + key + '" type="text" placeholder="Новая подкатегория" maxlength="40">' +
+            '<button data-act="subadd" data-t="' + t + '" data-cat="' + esc(c) + '">Добавить</button></div>' +
+            "</details>";
+        }).join("");
+    }).join("");
+
+    var fm = $("fMonth").value, fc = $("fCat").value, fa = $("fAcc").value;
+    var list = ops.filter(function (o) {
+      if (!fm || ym(o.date) !== fm) return false;
+      if (o.type === "transfer") return !fc && (!fa || o.account === fa || o.to === fa);
+      if (o.type === "adjust") return !fc && (!fa || o.account === fa);
+      return (!fc || o.category === fc) && (!fa || o.account === fa);
+    }).sort(function (a, b) { return b.date.localeCompare(a.date) || b.id - a.id; });
+    $("ops").innerHTML = list.length ? list.map(function (o) {
+      if (o.type === "transfer") {
+        return '<div class="item"><div><div>Перевод: ' + esc(accName(o.account)) + " → " + esc(accName(o.to)) +
+          '<span class="tag">перевод</span></div>' +
+          '<div class="meta">' + esc(o.date) + "</div></div>" +
+          '<div style="display:flex;align-items:center;gap:6px">' +
+          '<span class="sum blue">⇄ ' + fmt(o.amount) + "</span>" +
+          '<button class="icon del" data-id="' + o.id + '" title="Удалить">✕</button></div></div>';
+      }
+      if (o.type === "adjust") {
+        return '<div class="item"><div><div>Корректировка: ' + esc(accName(o.account)) +
+          (o.note ? " — " + esc(o.note) : "") + '<span class="tag">корректировка</span></div>' +
+          '<div class="meta">' + esc(o.date) + "</div></div>" +
+          '<div style="display:flex;align-items:center;gap:6px">' +
+          '<span class="sum ' + (o.amount >= 0 ? "green" : "red") + '">' + (o.amount >= 0 ? "+" : "−") + fmt(Math.abs(o.amount)) + "</span>" +
+          '<button class="icon del" data-id="' + o.id + '" title="Удалить">✕</button></div></div>';
+      }
+      var isIn = o.type === "in";
+      var tags = '<span class="tag">' + esc(accName(o.account)) + "</span>" +
+        (!isIn ? '<span class="tag">' + KIND_NAME[o.kind] + "</span>" : "");
+      var title = esc(o.category) + (o.subcat ? " / " + esc(o.subcat) : "") + (o.note ? " — " + esc(o.note) : "");
+      return '<div class="item' + (o.id === editingId ? " editing" : "") + '"><div><div>' + title + tags + "</div>" +
+        '<div class="meta">' + esc(o.date) + "</div></div>" +
+        '<div style="display:flex;align-items:center;gap:6px">' +
+        '<span class="sum ' + (isIn ? "green" : "red") + '">' + (isIn ? "+" : "−") + fmt(o.amount) + "</span>" +
+        '<button class="icon" data-edit="' + o.id + '" title="Редактировать">✎</button>' +
+        '<button class="icon del" data-id="' + o.id + '" title="Удалить">✕</button></div></div>';
+    }).join("") : '<div class="meta">Операций нет</div>';
+
+    var base = fm || curMonth;
+
+    /* диаграмма расходов: срез по счёту */
+    var accOut = $("chartAcc").value;
+    var by = {}, totalOut = 0, mode = $("chartMode").value;
+    ops.forEach(function (o) {
+      if (o.type !== "out" || ym(o.date) !== base) return;
+      if (accOut && o.account !== accOut) return;
+      var key = mode === "kind" ? KIND_NAME[o.kind] : (mode === "subs" ? (o.subcat ? o.category + " / " + o.subcat : o.category) : o.category);
+      by[key] = (by[key] || 0) + o.amount;
+      totalOut += o.amount;
+    });
+    drawPie("chart", "legend", "chartMonth", base, by, totalOut, accOut ? accName(accOut) : "все счёта");
+
+    /* диаграмма доходов: срез по счёту */
+    var accIn = $("chartInAcc").value;
+    var byIn = {}, totalIn = 0, modeIn = $("chartInMode").value;
+    ops.forEach(function (o) {
+      if (o.type !== "in" || ym(o.date) !== base) return;
+      if (accIn && o.account !== accIn) return;
+      var key = modeIn === "subs" ? (o.subcat ? o.category + " / " + o.subcat : o.category) : o.category;
+      byIn[key] = (byIn[key] || 0) + o.amount;
+      totalIn += o.amount;
+    });
+    drawPie("chartIn", "legendIn", "chartInMonth", base, byIn, totalIn, accIn ? accName(accIn) : "все счёта");
+  }
+
+  $("addOpBtn").addEventListener("click", addOp);
+  $("addTrBtn").addEventListener("click", addTransfer);
+  $("trAmount").addEventListener("keydown", function (e) { if (e.key === "Enter") addTransfer(); });
+  $("addAdjBtn").addEventListener("click", addAdjust);
+  $("adjAmount").addEventListener("keydown", function (e) { if (e.key === "Enter") addAdjust(); });
+  $("addAccBtn").addEventListener("click", addAcc);
+  $("newAccName").addEventListener("keydown", function (e) { if (e.key === "Enter") addAcc(); });
+  $("accList").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-accact]");
+    if (!b) return;
+    if (b.getAttribute("data-accact") === "ren") renameAcc(b.getAttribute("data-acc"));
+    else delAcc(b.getAttribute("data-acc"));
+  });
+  $("cancelEditBtn").addEventListener("click", function () { exitEditMode(); render(); });
+  $("amount").addEventListener("keydown", function (e) { if (e.key === "Enter") addOp(); });
+  $("type").addEventListener("change", function () { render(); fillSubs(""); });
+  $("category").addEventListener("change", function () { fillSubs(""); });
+  $("subcat").addEventListener("change", function () {
+    if ($("subcat").value === ADD_NEW) addSubFromForm();
+  });
+  $("fMonth").addEventListener("change", render);
+  $("fCat").addEventListener("change", render);
+  $("fAcc").addEventListener("change", render);
+  $("chartMode").addEventListener("change", render);
+  $("chartAcc").addEventListener("change", render);
+  $("chartInMode").addEventListener("change", render);
+  $("chartInAcc").addEventListener("change", render);
+  $("addCatBtn").addEventListener("click", addCat);
+  $("newCatName").addEventListener("keydown", function (e) { if (e.key === "Enter") addCat(); });
+  $("resetCatsBtn").addEventListener("click", resetCats);
+  $("exportBtn").addEventListener("click", exportData);
+  $("importBtn").addEventListener("click", function () { $("importFile").click(); });
+  $("importFile").addEventListener("change", importData);
+  $("saveCloudUrlBtn").addEventListener("click", saveCloudUrl);
+  $("cloudUpBtn").addEventListener("click", cloudPush);
+  $("cloudDownBtn").addEventListener("click", cloudPull);
+  $("catList").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b) return;
+    var act = b.getAttribute("data-act");
+    if (!act) return;
+    var t = b.getAttribute("data-t"), i = Number(b.getAttribute("data-i"));
+    if (act === "ren") renameCat(t, i);
+    else if (act === "del") delCat(t, i);
+    else if (act === "subadd") addSub(t, b.getAttribute("data-cat"));
+    else if (act === "subren") renameSub(t, b.getAttribute("data-cat"), i);
+    else if (act === "subdel") delSub(t, b.getAttribute("data-cat"), i);
+  });
+  $("catList").addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || !e.target.id || e.target.id.indexOf("sk_") !== 0) return;
+    var b = e.target.parentElement.querySelector("button[data-act='subadd']");
+    if (b) b.click();
+  });
+  $("ops").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b) return;
+    if (b.getAttribute("data-edit")) { startEdit(Number(b.getAttribute("data-edit"))); return; }
+    delOp(Number(b.getAttribute("data-id")));
+  });
+
+  $("date").value = today();
+  $("trDate").value = today();
+  $("adjDate").value = today();
+  $("cloudUrl").value = cloudUrl();
+  render();
+})();
+</script>
+</body>
+</html>
+
+---
+
+**Как настроить Google Sheets как базу (один раз, ~5 минут):**
+
+1. Создайте новую таблицу на sheets.google.com (или sheets.new).
+2. В таблице: меню «Расширения» → «Apps Script». Удалите содержимое редактора и вставьте код:
+
+```javascript
+function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("data") ||
+    SpreadsheetApp.getActiveSpreadsheet().insertSheet("data");
+  sheet.clear();
+  sheet.getRange(1, 1).setValue(e.postData.contents);
+  return ContentService.createTextOutput(JSON.stringify({ ok: true }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("data");
+  var raw = sheet && sheet.getRange(1, 1).getValue();
+  return ContentService.createTextOutput(raw || "{}")
+    .setMimeType(ContentService.MimeType.JSON);
+}
+```
+
+3. Нажмите «Развернуть» → «Новое развёртывание» → тип «Веб-приложение». Выполнять от: «меня». Доступ: «Все» (Anyone). Нажмите «Развернуть» и скопируйте адрес, заканчивающийся на `/exec`.
+4. Откройте файл приложения, вставьте этот адрес в поле «Синхронизация» и нажмите «Сохранить адрес».
+
+После этого каждое изменение автоматически уходит в таблицу, а кнопка «Загрузить из облака» подтягивает данные на любом устройстве — телефон и компьютер видят один и тот же учёт. Данные лежат в вашей таблице в виде JSON в ячейке A1 листа «data» — это и есть резервная копия.
